@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="点検図面">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+<title>点検図面 同時入力</title>
+</head>
+<body>
+
+<!-- 物件一覧 -->
+<section id="home" class="screen">
+  <header class="home-head">
+    <h1>点検図面 同時入力</h1>
+    <button id="homeSettings" class="icon-btn" aria-label="設定">≡</button>
+  </header>
+  <div id="a2hs" class="banner hidden">
+    Safari の共有ボタンから「ホーム画面に追加」して、追加したアイコンから開いてください。<br>
+    Safari のまま使うと、7日間開かなかったときに端末内のデータが消えることがあります。
+  </div>
+  <div class="home-actions">
+    <label class="primary-btn">
+      新しい物件（図面PDFを選ぶ）
+      <input id="newPdf" type="file" accept="application/pdf,.pdf" hidden>
+    </label>
+  </div>
+  <ul id="propList" class="prop-list"></ul>
+  <p id="propEmpty" class="empty hidden">物件はまだありません。図面PDFを選んで物件を作ってください。</p>
+  <p class="version">段階1（1台で入力）<span id="appVersion"></span></p>
+</section>
+
+<!-- 図面入力 -->
+<section id="editor" class="screen hidden">
+  <header id="bar">
+    <button id="backBtn" class="text-btn">‹ 物件</button>
+    <span id="propName" class="prop-name"></span>
+    <span class="pager">
+      <button id="prevPage" class="icon-btn" aria-label="前のページ">◀</button>
+      <span id="pageLabel">1/1</span>
+      <button id="nextPage" class="icon-btn" aria-label="次のページ">▶</button>
+    </span>
+    <span class="bar-spacer"></span>
+    <span id="saveStatus" class="save-status"><span class="dot"></span><span class="txt">端末に保存済み</span></span>
+    <span id="authorChip" class="author-chip">A</span>
+    <button id="editorSettings" class="icon-btn" aria-label="設定">≡</button>
+  </header>
+
+  <aside id="tools">
+    <button class="tool" data-tool="tri" aria-label="代替進入口なし">△</button>
+    <button class="tool" data-tool="bou" aria-label="防火設備">防</button>
+    <button class="tool" data-tool="x" aria-label="打ち消し">×</button>
+    <button class="tool" data-tool="ink" aria-label="手書きで記号">✎</button>
+    <span class="tools-spacer"></span>
+    <button id="fitBtn" class="tool small" aria-label="全体表示">全体</button>
+    <button id="undoBtn" class="tool small" disabled>取消</button>
+  </aside>
+
+  <main id="viewport">
+    <div id="stage">
+      <canvas id="pdfCanvas"></canvas>
+      <svg id="overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+    <div id="loading" class="loading hidden">図面を読み込み中…</div>
+  </main>
+
+  <!-- 拡大手書き欄 -->
+  <div id="pad" class="pad hidden">
+    <canvas id="padCanvas"></canvas>
+    <div class="pad-bar">
+      <div class="pad-timer"><div id="padTimerFill" class="pad-timer-fill"></div></div>
+      <span id="padHint" class="pad-hint">書き終えたらペンを離す</span>
+      <button id="padClear" class="text-btn">書き直す</button>
+      <button id="padCancel" class="text-btn">やめる</button>
+      <button id="padDone" class="primary-btn small">完了</button>
+    </div>
+  </div>
+
+  <!-- 指摘・記号を選んだときのメニュー -->
+  <div id="itemMenu" class="item-menu hidden">
+    <button data-act="rewrite">書き直し</button>
+    <button data-act="smaller">小さく</button>
+    <button data-act="larger">大きく</button>
+    <button data-act="delete" class="danger">削除</button>
+  </div>
+</section>
+
+<!-- 設定 -->
+<dialog id="settings">
+  <form method="dialog" class="settings-form">
+    <h2>設定</h2>
+    <label>この端末の入力者
+      <select name="author">
+        <option value="A">A（青）</option>
+        <option value="B">B（橙）</option>
+      </select>
+    </label>
+    <label>自動確定までの待ち時間（秒）
+      <input name="delay" type="number" min="0.5" max="10" step="0.5">
+    </label>
+    <label>手書きの縮小後の大きさ（手書き欄の幅 → 図面幅の何%）
+      <input name="labelWidth" type="number" min="2" max="40" step="1">
+    </label>
+    <label>記号の大きさ（図面幅の何%）
+      <input name="stampSize" type="number" min="0.5" max="10" step="0.5">
+    </label>
+    <label class="check">
+      <input name="fingerDraw" type="checkbox">
+      指でも書く（ペンが指と区別できないとき）。移動と拡大縮小は二本指で行う
+    </label>
+    <div class="settings-actions">
+      <button value="cancel" class="text-btn">閉じる</button>
+      <button value="save" class="primary-btn">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="vendor/pdfjs/pdf.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

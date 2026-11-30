@@ -1,0 +1,6 @@
+# 図面PDFや秘密情報はリポジトリに入れない
+*.pdf
+testdata/
+.claude/
+node_modules/
+.DS_Store
