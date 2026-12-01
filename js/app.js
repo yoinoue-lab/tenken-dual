@@ -7,9 +7,11 @@
 import * as store from './store.js';
 import * as G from './geometry.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const COLORS = { A: '#1a5fd0', B: '#e0661b' };
-const STAMP_COLOR = '#b0179d';
+const BLUE = '#0038e0';                                       // ▼・防・手書きの記号
+const STAMP_COLORS = { tri: BLUE, bou: BLUE, x: '#b0179d' };  // × は打ち消し印なので別の色
+const INK_COLOR = BLUE;
 const STAMP_TYPES = ['tri', 'bou', 'x'];
 const TAP_SLOP = 10;          // これ以下の移動（px）はタップとみなす
 const LEADER_MIN = 14;        // これ以上引いたら引出線として扱う（px）
@@ -20,7 +22,7 @@ const MAX_CANVAS_PIXELS = 16e6;
 /* ------------------------------------------------------------------ */
 
 const SETTINGS_KEY = 'tenken-dual-settings';
-const DEFAULT_SETTINGS = { author: 'A', delay: 2, labelWidth: 10, stampSize: 2, fingerDraw: false };
+const DEFAULT_SETTINGS = { author: 'A', delay: 2, labelWidth: 10, stampSize: 2, fingerDraw: false, stampDir: 'down' };
 let settings = loadSettings();
 
 function loadSettings() {
@@ -312,13 +314,21 @@ async function renderPdf() {
   S.renderedZoom = want;
 }
 
+// 表示領域の位置は画面の大きさが変わったときだけ測り直す（ペンの点ごとに測ると遅くなる）
+let vpRectCache = null;
+function vpRect() {
+  if (!vpRectCache || vpRectCache.width === 0) vpRectCache = $('viewport').getBoundingClientRect();
+  return vpRectCache;
+}
+window.addEventListener('resize', () => { vpRectCache = null; });
+
 function toPage(clientX, clientY) {
-  const r = $('viewport').getBoundingClientRect();
+  const r = vpRect();
   const k = S.view.z * S.baseW;
   return { x: (clientX - r.left - S.view.tx) / k, y: (clientY - r.top - S.view.ty) / k };
 }
 function toClient(p) {
-  const r = $('viewport').getBoundingClientRect();
+  const r = vpRect();
   const k = S.view.z * S.baseW;
   return { x: r.left + S.view.tx + p.x * k, y: r.top + S.view.ty + p.y * k };
 }
@@ -344,12 +354,14 @@ const LEADER_W = 0.0012;      // 引出線の太さ（ページ幅比）
 
 function itemColor(it) { return COLORS[it.author] || COLORS.A; }
 
-function stampSvg(type, at, size, color) {
+function stampSvg(type, at, size, dir) {
+  const color = STAMP_COLORS[type] || BLUE;
   const s = size, sw = num(s * 0.09);
   const x = num(at.x), y = num(at.y);
   if (type === 'tri') {
-    const h = s * 0.87;
-    return `<path d="M${x} ${num(y - h / 2)}L${num(x + s / 2)} ${num(y + h / 2)}L${num(x - s / 2)} ${num(y + h / 2)}Z" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linejoin="round"/>`;
+    // 塗りつぶしの三角。向きは ▼▲◀▶
+    const [a, b, c] = G.trianglePoints(at, s, dir);
+    return `<path d="M${num(a.x)} ${num(a.y)}L${num(b.x)} ${num(b.y)}L${num(c.x)} ${num(c.y)}Z" fill="${color}" stroke="${color}" stroke-width="${num(s * 0.04)}" stroke-linejoin="round"/>`;
   }
   if (type === 'x') {
     const d = s * 0.42;
@@ -366,7 +378,7 @@ function strokesSvg(strokesStr, box, lineWidth, color) {
 
 function itemSvg(it) {
   const color = itemColor(it);
-  if (it.kind === 'stamp') return stampSvg(it.stamp, it.at, it.size, STAMP_COLOR);
+  if (it.kind === 'stamp') return stampSvg(it.stamp, it.at, it.size, it.dir);
   let out = '';
   if (it.kind === 'note') {
     const e = G.nearestOnBox(it.anchor, it.box);
@@ -374,7 +386,7 @@ function itemSvg(it) {
     out += `<circle cx="${num(it.anchor.x)}" cy="${num(it.anchor.y)}" r="${LEADER_W * 2.2}" fill="${color}"/>`;
     out += `<rect x="${num(it.box.x)}" y="${num(it.box.y)}" width="${num(it.box.w)}" height="${num(it.box.h)}" fill="#fff" fill-opacity="0.75"/>`;
   }
-  out += strokesSvg(it.strokes, it.box, it.lineWidth, it.kind === 'ink' ? STAMP_COLOR : color);
+  out += strokesSvg(it.strokes, it.box, it.lineWidth, it.kind === 'ink' ? INK_COLOR : color);
   return out;
 }
 
@@ -420,7 +432,7 @@ function renderDraft() {
   if (S.ink) {
     const all = S.ink.current ? [...S.ink.strokes, S.ink.current] : S.ink.strokes;
     const path = all.map(G.pointsToPath).join('');
-    html += `<path d="${path}" fill="none" stroke="${STAMP_COLOR}" stroke-width="${num(S.ink.lineWidth)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    html += `<path d="${path}" fill="none" stroke="${INK_COLOR}" stroke-width="${num(S.ink.lineWidth)}" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
   layer.innerHTML = html;
 }
@@ -501,8 +513,14 @@ function newItem(kind, fields) {
 /* 記号スタンプ                                                        */
 /* ------------------------------------------------------------------ */
 
+const DIR_GLYPH = { down: '▼', up: '▲', left: '◀', right: '▶' };
+
+/** 印を置き、そのまま選んだ状態にする（すぐ回転・移動・削除できるように） */
 function placeStamp(type, p) {
-  commit(null, newItem('stamp', { stamp: type, at: p, size: settings.stampSize / 100 }));
+  const fields = { stamp: type, at: p, size: settings.stampSize / 100 };
+  if (type === 'tri') fields.dir = settings.stampDir;
+  const it = commit(null, newItem('stamp', fields));
+  select(it.id);
 }
 
 function setTool(tool) {
@@ -518,7 +536,28 @@ function updateToolButtons() {
   document.querySelectorAll('#tools .tool[data-tool]').forEach(b => {
     b.classList.toggle('active', b.dataset.tool === S.tool);
   });
+  const triBtn = document.querySelector('#tools .tool[data-tool=tri]');
+  triBtn.textContent = DIR_GLYPH[settings.stampDir] || '▼';
+  // ▼を選んでいる間だけ、向きの選択を横に出す
+  const pal = $('dirPalette');
+  if (S.tool === 'tri') {
+    const r = triBtn.getBoundingClientRect(), er = $('editor').getBoundingClientRect();
+    pal.style.left = (r.right - er.left + 8) + 'px';
+    pal.style.top = (r.top - er.top) + 'px';
+    pal.classList.remove('hidden');
+  } else {
+    pal.classList.add('hidden');
+  }
+  pal.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.dir === settings.stampDir));
 }
+
+$('dirPalette').addEventListener('click', e => {
+  const dir = e.target.dataset && e.target.dataset.dir;
+  if (!dir) return;
+  settings.stampDir = dir;
+  saveSettings();
+  updateToolButtons();
+});
 
 /* ------------------------------------------------------------------ */
 /* 手書きの記号（引出線なし）                                          */
@@ -536,7 +575,13 @@ function inkPenDown(p) {
 function inkPenMove(p) {
   if (!S.ink || !S.ink.current) return;
   S.ink.current.push(p);
-  renderDraft();
+  scheduleDraft();
+}
+
+// ペンが動くたびに描き直すと重いので、画面の書き換え1回につき1度だけ描く
+let draftFrame = 0;
+function scheduleDraft() {
+  if (!draftFrame) draftFrame = requestAnimationFrame(() => { draftFrame = 0; renderDraft(); });
 }
 
 function inkPenUp() {
@@ -576,7 +621,7 @@ function confirmInk() {
 
 let padTimer = null;
 const padCanvas = $('padCanvas');
-const padCtx = padCanvas.getContext('2d');
+const padCtx = padCanvas.getContext('2d', { desynchronized: true });   // 対応ブラウザでは描画の遅れが減る
 
 function openPad(ctx) {
   S.pad = { ...ctx, strokes: [], current: null };
@@ -707,15 +752,27 @@ function confirmPad() {
   }
 }
 
+// 手書き欄の位置はペンを置いたときに1回だけ測る（点ごとに測ると遅くなる）
+let padRect = null;
 function padPoint(e) {
-  const r = padCanvas.getBoundingClientRect();
-  return { x: e.clientX - r.left, y: e.clientY - r.top };
+  return { x: e.clientX - padRect.left, y: e.clientY - padRect.top };
 }
 
-function drawPadSegment(a, b) {
+// なめらかに描く：前の2点の中点から中点へ、前の点を制御点にした曲線でつなぐ
+function drawPadPoint(pts) {
+  const n = pts.length;
   padCtx.beginPath();
-  padCtx.moveTo(a.x, a.y);
-  padCtx.lineTo(b.x, b.y);
+  if (n === 1) {
+    padCtx.moveTo(pts[0].x, pts[0].y);
+    padCtx.lineTo(pts[0].x + 0.01, pts[0].y);
+  } else if (n === 2) {
+    padCtx.moveTo(pts[0].x, pts[0].y);
+    padCtx.lineTo((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+  } else {
+    const a = pts[n - 3], b = pts[n - 2], c = pts[n - 1];
+    padCtx.moveTo((a.x + b.x) / 2, (a.y + b.y) / 2);
+    padCtx.quadraticCurveTo(b.x, b.y, (b.x + c.x) / 2, (b.y + c.y) / 2);
+  }
   padCtx.stroke();
 }
 
@@ -724,24 +781,31 @@ padCanvas.addEventListener('pointerdown', e => {
   e.preventDefault();
   padCanvas.setPointerCapture(e.pointerId);
   resetPadTimer();
+  padRect = padCanvas.getBoundingClientRect();
   const p = padPoint(e);
   S.pad.current = [p];
   S.pad.pointerId = e.pointerId;
-  drawPadSegment(p, { x: p.x + 0.01, y: p.y });
+  drawPadPoint(S.pad.current);
 });
 padCanvas.addEventListener('pointermove', e => {
   if (!S.pad || !S.pad.current || e.pointerId !== S.pad.pointerId) return;
-  const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
   for (const ev of (events.length ? events : [e])) {
-    const p = padPoint(ev);
-    const last = S.pad.current[S.pad.current.length - 1];
-    drawPadSegment(last, p);
-    S.pad.current.push(p);
+    S.pad.current.push(padPoint(ev));
+    drawPadPoint(S.pad.current);
   }
 });
 const padUp = e => {
   if (!S.pad || !S.pad.current || e.pointerId !== S.pad.pointerId) return;
-  S.pad.strokes.push(S.pad.current);
+  const pts = S.pad.current;
+  if (pts.length >= 2) {   // 最後の中点から終点まで
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    padCtx.beginPath();
+    padCtx.moveTo((a.x + b.x) / 2, (a.y + b.y) / 2);
+    padCtx.lineTo(b.x, b.y);
+    padCtx.stroke();
+  }
+  S.pad.strokes.push(pts);
   S.pad.current = null;
   startPadTimer();
 };
@@ -774,6 +838,44 @@ function hitTest(p) {
   return null;
 }
 
+/**
+ * つかんで動かせる物。記号・手書き記号は本体、指摘はラベル部分だけ（指摘箇所の点は動かさない）。
+ * 指摘箇所の近くから引出線を引けるよう、hitTest より当たり判定を狭くする。
+ */
+function hitGrab(p) {
+  const m = pxToPage(6);
+  for (const it of pageItems().reverse()) {
+    const b = it.kind === 'note' ? it.box : itemBounds(it);
+    if (G.inBox(p, b, m)) return it;
+  }
+  return null;
+}
+
+/** 位置だけをずらした写し */
+function movedItem(orig, dx, dy) {
+  if (orig.kind === 'stamp') return { ...orig, at: { x: orig.at.x + dx, y: orig.at.y + dy } };
+  return { ...orig, box: { ...orig.box, x: orig.box.x + dx, y: orig.box.y + dy } };
+}
+
+let moveFrame = 0;
+function previewMove(orig, from, to) {
+  S.items.set(orig.id, movedItem(orig, to.x - from.x, to.y - from.y));
+  hideMenu();
+  if (!moveFrame) moveFrame = requestAnimationFrame(() => { moveFrame = 0; renderItems(); });
+}
+
+function finishMove(orig, from, to) {
+  const after = movedItem(orig, to.x - from.x, to.y - from.y);
+  S.items.set(orig.id, orig);
+  commit(orig, after);
+  select(orig.id);
+}
+
+function cancelMove(orig) {
+  S.items.set(orig.id, orig);
+  renderItems();
+}
+
 function handleTap(p) {
   const hit = hitTest(p);
   if (hit) select(hit.id);
@@ -786,6 +888,7 @@ function select(id) {
   const it = S.items.get(id);
   const menu = $('itemMenu');
   menu.querySelector('[data-act=rewrite]').classList.toggle('hidden', it.kind === 'stamp');
+  menu.querySelector('[data-act=rotate]').classList.toggle('hidden', !(it.kind === 'stamp' && it.stamp === 'tri'));
   menu.classList.remove('hidden');
   const b = it.kind === 'note' ? it.box : itemBounds(it);
   const tl = toClient({ x: b.x, y: b.y });
@@ -820,6 +923,9 @@ $('itemMenu').addEventListener('click', e => {
       ? { ...it, size: it.size * f }
       : { ...it, box: G.resizeLabel(it.kind === 'note' ? it.anchor : null, it.box, f) };
     commit(it, next);
+    select(it.id);
+  } else if (act === 'rotate') {
+    commit(it, { ...it, dir: G.nextDir(it.dir) });
     select(it.id);
   } else if (act === 'rewrite') {
     hideMenu();
@@ -870,10 +976,17 @@ viewport.addEventListener('pointerdown', e => {
       touches.set(pen.id, { x: pen.lx, y: pen.ly });
       cancelPen();
     }
+    if (gesture && gesture.kind === 'move') cancelMove(gesture.orig);   // 二本目の指：移動をやめて拡大縮小へ
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     viewport.setPointerCapture(e.pointerId);
     tapCand = touches.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() } : null;
     startGestureFromTouches();
+    // 選んでいる物を指1本でつかんだら、図面ではなくその物を動かす
+    if (touches.size === 1 && S.selected) {
+      const p = toPage(e.clientX, e.clientY);
+      const hit = hitGrab(p);
+      if (hit && hit.id === S.selected) gesture = { kind: 'move', orig: hit, from: p };
+    }
     return;
   }
   if (e.pointerType === 'mouse' && e.button !== 0) {
@@ -892,8 +1005,11 @@ viewport.addEventListener('pointerdown', e => {
   if (S.pad) confirmPad();   // 手書き欄の外にペンを置いたら、すぐ確定して次へ
   viewport.setPointerCapture(e.pointerId);
   const p = toPage(e.clientX, e.clientY);
-  const mode = STAMP_TYPES.includes(S.tool) ? 'stamp' : S.tool === 'ink' ? 'ink' : 'leader';
-  pen = { id: e.pointerId, type: e.pointerType, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, start: p, moved: false, mode };
+  let mode = STAMP_TYPES.includes(S.tool) ? 'stamp' : S.tool === 'ink' ? 'ink' : 'leader';
+  // 置いてある印やラベルの上にペンを置いたら、つかむ（動かせば移動、離せば選択）
+  const grab = mode === 'ink' ? null : hitGrab(p);
+  if (grab) mode = 'grab';
+  pen = { id: e.pointerId, type: e.pointerType, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, start: p, moved: false, mode, grab };
   if (mode === 'ink') inkPenDown(p);
   else if (mode === 'leader') { S.draft = { anchor: p, end: p }; }
 });
@@ -907,7 +1023,9 @@ viewport.addEventListener('pointermove', e => {
       for (const ev of (events.length ? events : [e])) inkPenMove(toPage(ev.clientX, ev.clientY));
     } else if (pen.mode === 'leader' && S.draft) {
       S.draft.end = toPage(e.clientX, e.clientY);
-      if (pen.moved) renderDraft();
+      if (pen.moved) scheduleDraft();
+    } else if (pen.mode === 'grab' && pen.moved) {
+      previewMove(pen.grab, pen.start, toPage(e.clientX, e.clientY));
     }
     return;
   }
@@ -922,7 +1040,9 @@ viewport.addEventListener('pointermove', e => {
   t.x = e.clientX; t.y = e.clientY;
   if (tapCand && tapCand.id === e.pointerId && Math.hypot(t.x - tapCand.x, t.y - tapCand.y) > TAP_SLOP) tapCand = null;
   if (!gesture) return;
-  if (gesture.kind === 'pan' && touches.size === 1) {
+  if (gesture.kind === 'move' && touches.size === 1) {
+    if (!tapCand) previewMove(gesture.orig, gesture.from, toPage(t.x, t.y));
+  } else if (gesture.kind === 'pan' && touches.size === 1) {
     S.view.tx = gesture.tx0 + (t.x - gesture.x0);
     S.view.ty = gesture.ty0 + (t.y - gesture.y0);
     applyView();
@@ -945,7 +1065,10 @@ function endPointer(e, cancelled) {
     const p = pen;
     pen = null;
     if (cancelled) { cancelPenState(p); return; }
-    if (p.mode === 'stamp') {
+    if (p.mode === 'grab') {
+      if (p.moved) finishMove(p.grab, p.start, toPage(e.clientX, e.clientY));
+      else select(p.grab.id);
+    } else if (p.mode === 'stamp') {
       if (!p.moved) placeStamp(S.tool, p.start);
     } else if (p.mode === 'ink') {
       inkPenUp();
@@ -965,6 +1088,16 @@ function endPointer(e, cancelled) {
   }
   if (gesture && gesture.mouse === e.pointerId) { gesture = null; return; }
   if (!touches.has(e.pointerId)) return;
+  if (gesture && gesture.kind === 'move' && touches.size === 1) {
+    const g = gesture;
+    touches.delete(e.pointerId);
+    gesture = null;
+    const moved = !tapCand;
+    tapCand = null;
+    if (cancelled) cancelMove(g.orig);
+    else if (moved) finishMove(g.orig, g.from, toPage(e.clientX, e.clientY));
+    return;
+  }
   const wasTap = !cancelled && tapCand && tapCand.id === e.pointerId &&
     performance.now() - tapCand.t < 400 && touches.size === 1;
   touches.delete(e.pointerId);
@@ -974,6 +1107,7 @@ function endPointer(e, cancelled) {
 }
 
 function cancelPenState(p) {
+  if (p.mode === 'grab') cancelMove(p.grab);
   if (p.mode === 'leader') { S.draft = null; renderDraft(); }
   if (p.mode === 'ink' && S.ink) { S.ink.current = null; renderDraft(); }
 }
@@ -996,6 +1130,14 @@ viewport.addEventListener('wheel', e => {
     applyView();
   }
 }, { passive: false });
+
+// iPad Safari が図面や手書き欄のタッチを自分で使わないようにする。
+// これが無いと、ペンを止めたときの長押し判定や文字選択で線が途切れたり、書き始めが遅れたりする
+for (const el of [viewport, padCanvas]) {
+  for (const t of ['touchstart', 'touchmove', 'touchend']) {
+    el.addEventListener(t, e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  }
+}
 
 // iPad Safari の拡大や長押しメニューを止める
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
@@ -1031,13 +1173,72 @@ function openSettings() {
   f.fingerDraw.checked = settings.fingerDraw;
   dlg.returnValue = '';
   dlg.showModal();
+  setupPenTest();
 }
+
+/* ペンの確認：入力の種類、1秒あたりの点の数、筆圧を表示する（反応が悪いときの原因調べ用） */
+const penTest = $('penTest');
+const penCtx = penTest.getContext('2d');
+let penStat = null;
+
+function setupPenTest() {
+  const dpr = window.devicePixelRatio || 1;
+  penTest.width = Math.round(penTest.clientWidth * dpr);
+  penTest.height = Math.round(penTest.clientHeight * dpr);
+  penCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  penCtx.lineWidth = 2.5;
+  penCtx.lineCap = 'round';
+  penCtx.strokeStyle = COLORS[settings.author];
+  $('penTestInfo').textContent = 'まだ書かれていません';
+}
+
+const TYPE_NAME = { pen: 'ペン（pen）', touch: '指と同じ扱い（touch）', mouse: 'マウス（mouse）' };
+
+penTest.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  penTest.setPointerCapture(e.pointerId);
+  const r = penTest.getBoundingClientRect();
+  penStat = { id: e.pointerId, type: e.pointerType, t0: performance.now(), events: 0, points: 0,
+    coalesced: typeof e.getCoalescedEvents === 'function', pressure: e.pressure, r,
+    last: { x: e.clientX - r.left, y: e.clientY - r.top } };
+});
+penTest.addEventListener('pointermove', e => {
+  if (!penStat || e.pointerId !== penStat.id) return;
+  const list = penStat.coalesced ? e.getCoalescedEvents() : [];
+  const evs = list.length ? list : [e];
+  penStat.events++;
+  for (const ev of evs) {
+    const p = { x: ev.clientX - penStat.r.left, y: ev.clientY - penStat.r.top };
+    penCtx.beginPath();
+    penCtx.moveTo(penStat.last.x, penStat.last.y);
+    penCtx.lineTo(p.x, p.y);
+    penCtx.stroke();
+    penStat.last = p;
+    penStat.points++;
+    penStat.pressure = Math.max(penStat.pressure, ev.pressure);
+  }
+});
+const penTestUp = e => {
+  if (!penStat || e.pointerId !== penStat.id) return;
+  const sec = Math.max(0.001, (performance.now() - penStat.t0) / 1000);
+  const ok = penStat.type !== 'touch';   // touch と出るペンは、指と区別できない
+  $('penTestInfo').innerHTML =
+    `種類：${esc(TYPE_NAME[penStat.type] || penStat.type || '不明')}${ok ? '' : ' → 設定の「指でも書く」をオンにしてください'}<br>` +
+    `1秒あたり：画面への通知 ${Math.round(penStat.events / sec)} 回、点 ${Math.round(penStat.points / sec)} 個<br>` +
+    `細かい点の取得：${penStat.coalesced ? 'あり' : 'なし'}　筆圧：${penStat.pressure ? penStat.pressure.toFixed(2) : '取れない'}` +
+    `${e.type === 'pointercancel' ? '<br>途中で線が切れました（iPad 側の操作に取られた）' : ''}`;
+  penStat = null;
+};
+penTest.addEventListener('pointerup', penTestUp);
+penTest.addEventListener('pointercancel', penTestUp);
+for (const t of ['touchstart', 'touchmove']) penTest.addEventListener(t, e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
 $('settings').addEventListener('close', () => {
   const dlg = $('settings');
   if (dlg.returnValue !== 'save') return;
   const f = dlg.querySelector('form');
   const n = (v, lo, hi, d) => { const x = parseFloat(v); return Number.isFinite(x) ? clamp(x, lo, hi) : d; };
   settings = {
+    ...settings,
     author: f.author.value === 'B' ? 'B' : 'A',
     delay: n(f.delay.value, 0.5, 10, DEFAULT_SETTINGS.delay),
     labelWidth: n(f.labelWidth.value, 2, 40, DEFAULT_SETTINGS.labelWidth),

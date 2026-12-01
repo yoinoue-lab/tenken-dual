@@ -54,7 +54,7 @@
   </header>
 
   <aside id="tools">
-    <button class="tool" data-tool="tri" aria-label="代替進入口なし">△</button>
+    <button class="tool" data-tool="tri" aria-label="代替進入口なし">▼</button>
     <button class="tool" data-tool="bou" aria-label="防火設備">防</button>
     <button class="tool" data-tool="x" aria-label="打ち消し">×</button>
     <button class="tool" data-tool="ink" aria-label="手書きで記号">✎</button>
@@ -83,8 +83,17 @@
     </div>
   </div>
 
+  <!-- ▼の向き（▼を選んでいる間だけ出す） -->
+  <div id="dirPalette" class="dir-palette hidden">
+    <button data-dir="down" aria-label="下向き">▼</button>
+    <button data-dir="up" aria-label="上向き">▲</button>
+    <button data-dir="left" aria-label="左向き">◀</button>
+    <button data-dir="right" aria-label="右向き">▶</button>
+  </div>
+
   <!-- 指摘・記号を選んだときのメニュー -->
   <div id="itemMenu" class="item-menu hidden">
+    <button data-act="rotate">回転</button>
     <button data-act="rewrite">書き直し</button>
     <button data-act="smaller">小さく</button>
     <button data-act="larger">大きく</button>
@@ -115,6 +124,11 @@
       <input name="fingerDraw" type="checkbox">
       指でも書く（ペンが指と区別できないとき）。移動と拡大縮小は二本指で行う
     </label>
+    <div class="pen-test">
+      <div class="pen-test-title">ペンの確認（ここに書いてみてください）</div>
+      <canvas id="penTest"></canvas>
+      <div id="penTestInfo" class="pen-test-info">まだ書かれていません</div>
+    </div>
     <div class="settings-actions">
       <button value="cancel" class="text-btn">閉じる</button>
       <button value="save" class="primary-btn">保存</button>

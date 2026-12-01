@@ -1,6 +1,6 @@
 // オフラインで起動できるよう、アプリ本体を端末に控える。
 // アプリを更新したら CACHE の版を上げる。
-const CACHE = 'tenken-dual-v0.1.0';
+const CACHE = 'tenken-dual-v0.2.0';
 
 const CORE = [
   './',

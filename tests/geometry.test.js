@@ -79,6 +79,25 @@ test('引出線の終点は、ラベルの指摘箇所に一番近い点', () =>
   assert.deepEqual(G.nearestOnBox({ x: 0.35, y: 0.5 }, box), { x: 0.35, y: 0.21 });
 });
 
+test('三角は頂点が指定の向きを指す（▼▲◀▶）', () => {
+  const at = { x: 0.5, y: 0.5 };
+  const apex = dir => G.trianglePoints(at, 0.02, dir)[0];
+  assert.ok(apex('down').y > at.y && Math.abs(apex('down').x - at.x) < 1e-12);
+  assert.ok(apex('up').y < at.y);
+  assert.ok(apex('left').x < at.x && Math.abs(apex('left').y - at.y) < 1e-12);
+  assert.ok(apex('right').x > at.x);
+  // 向きの無い古いデータは ▼
+  assert.deepEqual(G.trianglePoints(at, 0.02), G.trianglePoints(at, 0.02, 'down'));
+});
+
+test('回転は 下→左→上→右→下 と一周する', () => {
+  let d = 'down';
+  const seen = [];
+  for (let i = 0; i < 4; i++) { d = G.nextDir(d); seen.push(d); }
+  assert.deepEqual(seen, ['left', 'up', 'right', 'down']);
+  assert.equal(G.nextDir(undefined), 'left');
+});
+
 test('大きさを変えても、指摘箇所側の辺と縦の中心は動かない', () => {
   const anchor = { x: 0.1, y: 0.2 };
   const box = { x: 0.3, y: 0.19, w: 0.1, h: 0.02 };

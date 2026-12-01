@@ -122,6 +122,29 @@ export function nearestOnBox(p, box) {
   };
 }
 
+/** 三角の向き。回転ボタンは時計回りに 下→左→上→右 と回す */
+export const TRI_DIRS = ['down', 'left', 'up', 'right'];
+
+export function nextDir(dir) {
+  const i = Math.max(0, TRI_DIRS.indexOf(dir));   // 向きの無い古いデータは ▼ 扱い
+  return TRI_DIRS[(i + 1) % TRI_DIRS.length];
+}
+
+/**
+ * 塗りつぶし三角の3頂点。中心 at、大きさ s（外接する正方形の一辺）、向き dir は頂点の向き。
+ * 'down' = ▼、'up' = ▲、'left' = ◀、'right' = ▶。向きが無い古いデータは ▼ とする。
+ */
+export function trianglePoints(at, s, dir = 'down') {
+  const h = s * 0.87, b = s / 2;
+  const { x, y } = at;
+  switch (dir) {
+    case 'up':    return [{ x, y: y - h / 2 }, { x: x + b, y: y + h / 2 }, { x: x - b, y: y + h / 2 }];
+    case 'left':  return [{ x: x - h / 2, y }, { x: x + h / 2, y: y - b }, { x: x + h / 2, y: y + b }];
+    case 'right': return [{ x: x + h / 2, y }, { x: x - h / 2, y: y - b }, { x: x - h / 2, y: y + b }];
+    default:      return [{ x, y: y + h / 2 }, { x: x - b, y: y - h / 2 }, { x: x + b, y: y - h / 2 }];
+  }
+}
+
 /** 点が矩形（余白 m 付き）の中にあるか */
 export function inBox(p, box, m = 0) {
   return p.x >= box.x - m && p.x <= box.x + box.w + m &&
